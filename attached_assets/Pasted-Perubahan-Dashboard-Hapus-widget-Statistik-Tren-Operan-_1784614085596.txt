@@ -1,0 +1,82 @@
+Perubahan Dashboard
+
+Hapus widget “Statistik Tren Operan 7 Hari” dan ganti dengan widget baru “Rencana Pasien Pulang”.
+
+Dashboard ini digunakan untuk memonitor progres pasien yang akan pulang berdasarkan data dari TrakCare.
+
+Sumber Data
+
+Medical Discharge:
+https://apps.emc.id/trakcare/dashboard/dailyinpatient/trakcareANLT/hospital/4?medical=Y
+
+Nurse Discharge:
+https://apps.emc.id/trakcare/dashboard/dailyinpatient/trakcareANLT/hospital/4?nurse=Y
+
+Pharmacy Discharge:
+https://apps.emc.id/trakcare/dashboard/dailyinpatient/trakcareANLT/hospital/4?pharmacy=Y
+
+Logika Data
+
+* Ambil data dari ketiga endpoint.
+* Gabungkan data berdasarkan No. RM sehingga setiap pasien hanya muncul 1 kali.
+* Jika pasien terdapat di lebih dari satu endpoint, tampilkan status dengan progres paling tinggi.
+
+Penentuan Status
+
+🟡 Rencana Pulang
+
+* Pasien terdapat pada endpoint Medical Discharge.
+
+🟠 Keperawatan Selesai
+
+* Pasien terdapat pada endpoint Nurse Discharge.
+
+🟢 Farmasi Selesai
+
+* Pasien terdapat pada endpoint Pharmacy Discharge.
+
+Prioritas status:
+
+1. 🟢 Farmasi Selesai
+2. 🟠 Keperawatan Selesai
+3. 🟡 Rencana Pulang
+
+Tampilan
+
+Tidak perlu grafik, chart, statistik, maupun card ringkasan.
+
+Cukup tampilkan daftar sederhana seperti berikut:
+
+🟡 Budi Santoso
+No. RM : 12345678
+Ruang : Melati 201
+Status : Rencana Pulang
+
+⸻
+
+🟠 Andi Wijaya
+No. RM : 87654321
+Ruang : Anggrek 305
+Status : Keperawatan Selesai
+
+⸻
+
+🟢 Siti Aisyah
+No. RM : 11223344
+Ruang : Dahlia 102
+Status : Farmasi Selesai
+
+Fitur
+
+* Kotak pencarian berdasarkan No. RM, Nama Pasien, atau Ruang.
+* Urutkan daftar berdasarkan status:
+    1. 🟢 Farmasi Selesai
+    2. 🟠 Keperawatan Selesai
+    3. 🟡 Rencana Pulang
+* Refresh data otomatis setiap 60 detik tanpa me-refresh halaman.
+* Gunakan badge berwarna pada status agar mudah dikenali.
+* Tampilkan pesan “Belum ada rencana pasien pulang.” apabila daftar kosong.
+
+Tampilan dibuat sesederhana mungkin agar petugas Admission dapat langsung melihat daftar pasien yang sedang dalam proses pulang beserta progresnya tanpa perlu melihat grafik atau statistik.
+
+Lalu untuk semua endpoint superuser bisa custom untuk url nya tambahkan saja di menu pengaturan untuk mengatur link endpoint di ambil dari mana saja.

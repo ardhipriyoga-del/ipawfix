@@ -143,9 +143,10 @@ function parsePatients(html: string): TrakCarePatient[] {
 }
 
 // ── GET /api/trakcare/patients ────────────────────────────────────────────────
-router.get("/trakcare/patients", async (_req, res) => {
+router.get("/trakcare/patients", async (req, res) => {
+  const targetUrl = (req.query.url as string | undefined) || TRAKCARE_URL;
   try {
-    const response = await fetch(TRAKCARE_URL, {
+    const response = await fetch(targetUrl, {
       headers: { Accept: "text/html" },
       // 15-second timeout
       signal: AbortSignal.timeout(15_000),
@@ -240,10 +241,39 @@ function parseIGDPatients(html: string): IGDPatient[] {
   return patients;
 }
 
-// ── GET /api/trakcare/igd-patients ────────────────────────────────────────────
-router.get("/trakcare/igd-patients", async (_req, res) => {
+// ── GET /api/trakcare/discharge ───────────────────────────────────────────────
+// Generic discharge endpoint — callers pass the full target URL as ?url=<encoded>
+router.get("/trakcare/discharge", async (req, res) => {
+  const targetUrl = req.query.url as string | undefined;
+  if (!targetUrl) {
+    res.status(400).json({ error: "Missing required query param: url" });
+    return;
+  }
   try {
-    const response = await fetch(IGD_URL, {
+    const response = await fetch(targetUrl, {
+      headers: { Accept: "text/html" },
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (!response.ok) {
+      res.status(502).json({ error: `TrakCare responded with HTTP ${response.status}` });
+      return;
+    }
+    const html = await response.text();
+    const patients = parsePatients(html);
+    res.json({ patients, total: patients.length, fetchedAt: new Date().toISOString() });
+  } catch (err: any) {
+    const message = err?.name === "TimeoutError"
+      ? "Request ke TrakCare timeout (>15 detik)."
+      : err?.message ?? "Unknown error";
+    res.status(502).json({ error: message });
+  }
+});
+
+// ── GET /api/trakcare/igd-patients ────────────────────────────────────────────
+router.get("/trakcare/igd-patients", async (req, res) => {
+  const targetUrl = (req.query.url as string | undefined) || IGD_URL;
+  try {
+    const response = await fetch(targetUrl, {
       headers: { Accept: "text/html" },
       signal: AbortSignal.timeout(15_000),
     });

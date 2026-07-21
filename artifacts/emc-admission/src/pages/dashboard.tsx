@@ -4,7 +4,6 @@ import { getDB } from '../lib/db';
 import { Users, Clock, CheckCircle2, AlertTriangle, AlertCircle, Share2, Eye, EyeOff, X, Activity, RefreshCw } from 'lucide-react';
 import {
   BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer,
-  LineChart, Line,
 } from 'recharts';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -24,6 +23,27 @@ interface IGDPatient {
   timerTransfer: string;
   timerColor: string;
 }
+
+interface DischargePatient {
+  noRM: string;
+  namaPasien: string;
+  ruang: string;
+  status: 'pharmacy' | 'nurse' | 'medical';
+}
+
+const DISCHARGE_STATUS_META = {
+  pharmacy: { emoji: '🟢', label: 'Farmasi Selesai',      priority: 1, badgeClass: 'bg-emerald-100 text-emerald-700 border-emerald-300' },
+  nurse:    { emoji: '🟠', label: 'Keperawatan Selesai',  priority: 2, badgeClass: 'bg-orange-100 text-orange-700 border-orange-300' },
+  medical:  { emoji: '🟡', label: 'Rencana Pulang',       priority: 3, badgeClass: 'bg-yellow-100 text-yellow-700 border-yellow-300' },
+};
+
+const DEFAULT_EP = {
+  inpatient:        'https://apps.emc.id/trakcare/dashboard/dailyinpatient/trakcareANLT/hospital/4',
+  igd:              'https://apps.emc.id/trakcare/dashboard/dailyemergencywaitingtime/trakcareANLT/hospital/4',
+  medicalDischarge: 'https://apps.emc.id/trakcare/dashboard/dailyinpatient/trakcareANLT/hospital/4?medical=Y',
+  nurseDischarge:   'https://apps.emc.id/trakcare/dashboard/dailyinpatient/trakcareANLT/hospital/4?nurse=Y',
+  pharmacyDischarge:'https://apps.emc.id/trakcare/dashboard/dailyinpatient/trakcareANLT/hospital/4?pharmacy=Y',
+};
 
 const IGD_TIMER_STYLE: Record<string, string> = {
   merah:  'bg-red-600 text-white',
@@ -47,6 +67,13 @@ export default function Dashboard() {
   const [igdLastFetch, setIgdLastFetch] = useState<string | null>(null);
   const prevIgdRMs = useRef<Set<string>>(new Set());
   const igdFirstLoad = useRef(true);
+
+  // Rencana Pasien Pulang state
+  const [dischargePlan, setDischargePlan] = useState<DischargePatient[]>([]);
+  const [dischargeLoading, setDischargeLoading] = useState(false);
+  const [dischargeError, setDischargeError] = useState<string | null>(null);
+  const [dischargeLastFetch, setDischargeLastFetch] = useState<string | null>(null);
+  const [dischargeSearch, setDischargeSearch] = useState('');
 
   // Operan shift modal state
   const [isOperanOpen, setIsOperanOpen] = useState(false);
@@ -120,11 +147,65 @@ export default function Dashboard() {
     } catch { /* AudioContext not available or blocked */ }
   }, []);
 
+  const fetchDischargePlan = useCallback(async () => {
+    setDischargeLoading(true);
+    setDischargeError(null);
+    try {
+      const db = await getDB();
+      const getSetting = async (key: string, def: string) => (await db.get('settings', key))?.value || def;
+      const urls = {
+        medical:  await getSetting('endpointMedicalDischarge',  DEFAULT_EP.medicalDischarge),
+        nurse:    await getSetting('endpointNurseDischarge',    DEFAULT_EP.nurseDischarge),
+        pharmacy: await getSetting('endpointPharmacyDischarge', DEFAULT_EP.pharmacyDischarge),
+      };
+
+      const fetchGroup = async (url: string): Promise<{ noRM: string; namaPasien: string; ruang: string }[]> => {
+        const r = await fetch(`/api/trakcare/discharge?url=${encodeURIComponent(url)}`);
+        if (!r.ok) return [];
+        const d = await r.json();
+        return (d.patients ?? []).map((p: any) => ({ noRM: p.noRM, namaPasien: p.namaPasien, ruang: p.ward || p.roomName || '' }));
+      };
+
+      const [medical, nurse, pharmacy] = await Promise.all([
+        fetchGroup(urls.medical),
+        fetchGroup(urls.nurse),
+        fetchGroup(urls.pharmacy),
+      ]);
+
+      // Merge by noRM with highest-priority status
+      const map = new Map<string, DischargePatient>();
+      const applyStatus = (list: typeof medical, status: DischargePatient['status']) => {
+        for (const p of list) {
+          const existing = map.get(p.noRM);
+          const newPriority = DISCHARGE_STATUS_META[status].priority;
+          if (!existing || newPriority < DISCHARGE_STATUS_META[existing.status].priority) {
+            map.set(p.noRM, { ...p, status });
+          }
+        }
+      };
+      applyStatus(medical,  'medical');
+      applyStatus(nurse,    'nurse');
+      applyStatus(pharmacy, 'pharmacy');
+
+      const sorted = Array.from(map.values()).sort(
+        (a, b) => DISCHARGE_STATUS_META[a.status].priority - DISCHARGE_STATUS_META[b.status].priority
+      );
+      setDischargePlan(sorted);
+      setDischargeLastFetch(new Date().toLocaleTimeString('id-ID'));
+    } catch (e: any) {
+      setDischargeError(e.message ?? 'Gagal mengambil data rencana pulang');
+    } finally {
+      setDischargeLoading(false);
+    }
+  }, []);
+
   const fetchIGD = useCallback(async () => {
     setIgdLoading(true);
     setIgdError(null);
     try {
-      const res = await fetch('/api/trakcare/igd-patients');
+      const db = await getDB();
+      const igdUrl = (await db.get('settings', 'endpointIGD'))?.value || DEFAULT_EP.igd;
+      const res = await fetch(`/api/trakcare/igd-patients?url=${encodeURIComponent(igdUrl)}`);
       if (!res.ok) { const b = await res.json().catch(() => ({})); throw new Error(b?.error ?? `HTTP ${res.status}`); }
       const data = await res.json();
       const patients: IGDPatient[] = data.patients ?? [];
@@ -153,6 +234,12 @@ export default function Dashboard() {
     const id = setInterval(fetchIGD, 60_000);
     return () => clearInterval(id);
   }, [fetchIGD]);
+
+  useEffect(() => {
+    fetchDischargePlan();
+    const id = setInterval(fetchDischargePlan, 60_000);
+    return () => clearInterval(id);
+  }, [fetchDischargePlan]);
 
   // Open operan shift modal — load pending data
   const openOperan = async () => {
@@ -364,22 +451,103 @@ export default function Dashboard() {
         </Card>
       </div>
 
-      {/* Charts row 2 */}
+      {/* Rencana Pasien Pulang + Pending Mendesak */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <Card className="col-span-1 lg:col-span-2 shadow-sm">
-          <CardHeader><CardTitle className="text-base">Tren Operan (7 Hari Terakhir)</CardTitle></CardHeader>
-          <CardContent className="h-[220px]">
-            <ResponsiveContainer width="100%" height="100%">
-              <LineChart data={operanHistory} margin={{ top: 5, right: 10, left: -20, bottom: 5 }}>
-                <XAxis dataKey="date" tick={{ fontSize: 11 }} />
-                <YAxis tick={{ fontSize: 11 }} allowDecimals={false} />
-                <Tooltip contentStyle={{ borderRadius: '8px', border: '1px solid var(--border)' }} />
-                <Line type="monotone" dataKey="count" stroke="#059669" strokeWidth={2.5} dot={{ r: 4 }} activeDot={{ r: 6 }} />
-              </LineChart>
-            </ResponsiveContainer>
+        {/* Rencana Pasien Pulang */}
+        <Card className="col-span-1 lg:col-span-2 shadow-sm flex flex-col">
+          <CardHeader className="pb-2">
+            <CardTitle className="text-base flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 text-emerald-500" />
+              Rencana Pasien Pulang
+              <span className={`ml-1 text-sm font-bold px-2 py-0.5 rounded-full ${dischargePlan.length > 0 ? 'bg-emerald-100 text-emerald-700' : 'bg-muted text-muted-foreground'}`}>
+                {dischargePlan.length}
+              </span>
+              <button
+                onClick={fetchDischargePlan}
+                disabled={dischargeLoading}
+                className="ml-auto p-1 rounded hover:bg-muted transition-colors text-muted-foreground hover:text-foreground disabled:opacity-40"
+                title="Refresh"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${dischargeLoading ? 'animate-spin' : ''}`} />
+              </button>
+            </CardTitle>
+            {dischargeLastFetch && (
+              <p className="text-[10px] text-muted-foreground">Update: {dischargeLastFetch} · auto-refresh 60 dtk</p>
+            )}
+          </CardHeader>
+          <CardContent className="flex-1 flex flex-col gap-3 pt-0">
+            {/* Search */}
+            <Input
+              placeholder="Cari No. RM, Nama, atau Ruang..."
+              value={dischargeSearch}
+              onChange={e => setDischargeSearch(e.target.value)}
+              className="h-8 text-sm"
+            />
+
+            {/* Error */}
+            {dischargeError && (
+              <div className="flex items-center gap-2 text-xs text-destructive bg-destructive/10 rounded-lg p-3">
+                <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                {dischargeError}
+              </div>
+            )}
+
+            {/* Loading */}
+            {dischargeLoading && dischargePlan.length === 0 && (
+              <div className="flex items-center justify-center h-[200px]">
+                <RefreshCw className="w-5 h-5 animate-spin text-muted-foreground" />
+              </div>
+            )}
+
+            {/* List */}
+            {(() => {
+              const q = dischargeSearch.toLowerCase();
+              const filtered = dischargePlan.filter(p =>
+                !q ||
+                p.noRM.toLowerCase().includes(q) ||
+                p.namaPasien.toLowerCase().includes(q) ||
+                p.ruang.toLowerCase().includes(q)
+              );
+
+              if (!dischargeLoading && filtered.length === 0 && !dischargeError) {
+                return (
+                  <div className="flex flex-col items-center justify-center h-[180px] text-muted-foreground gap-2">
+                    <CheckCircle2 className="w-8 h-8 text-muted-foreground/40" />
+                    <p className="text-sm">
+                      {dischargeSearch ? 'Tidak ada hasil pencarian.' : 'Belum ada rencana pasien pulang.'}
+                    </p>
+                  </div>
+                );
+              }
+
+              return (
+                <div className="space-y-2 max-h-[260px] overflow-y-auto pr-1">
+                  {filtered.map((p, i) => {
+                    const meta = DISCHARGE_STATUS_META[p.status];
+                    return (
+                      <React.Fragment key={p.noRM}>
+                        <div className="flex items-start gap-3 py-2">
+                          <span className="text-xl leading-none mt-0.5 shrink-0">{meta.emoji}</span>
+                          <div className="flex-1 min-w-0">
+                            <p className="text-sm font-semibold truncate">{p.namaPasien}</p>
+                            <p className="text-xs text-muted-foreground">No. RM : {p.noRM}</p>
+                            <p className="text-xs text-muted-foreground">Ruang : {p.ruang}</p>
+                            <span className={`inline-flex items-center mt-1 text-xs font-semibold px-2 py-0.5 rounded-full border ${meta.badgeClass}`}>
+                              {meta.label}
+                            </span>
+                          </div>
+                        </div>
+                        {i < filtered.length - 1 && <hr className="border-border" />}
+                      </React.Fragment>
+                    );
+                  })}
+                </div>
+              );
+            })()}
           </CardContent>
         </Card>
 
+        {/* Pending Mendesak */}
         <Card className="shadow-sm">
           <CardHeader>
             <CardTitle className="text-base flex justify-between items-center">

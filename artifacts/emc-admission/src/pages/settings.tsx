@@ -34,6 +34,21 @@ export default function SettingsPage() {
   // Auto Sync setting
   const [autoSyncInterval, setAutoSyncInterval] = useState<string>('manual');
   const [savingSync, setSavingSync] = useState(false);
+
+  // Endpoint URL settings (superuser only)
+  const DEFAULT_EP = {
+    inpatient: 'https://apps.emc.id/trakcare/dashboard/dailyinpatient/trakcareANLT/hospital/4',
+    igd: 'https://apps.emc.id/trakcare/dashboard/dailyemergencywaitingtime/trakcareANLT/hospital/4',
+    medicalDischarge: 'https://apps.emc.id/trakcare/dashboard/dailyinpatient/trakcareANLT/hospital/4?medical=Y',
+    nurseDischarge: 'https://apps.emc.id/trakcare/dashboard/dailyinpatient/trakcareANLT/hospital/4?nurse=Y',
+    pharmacyDischarge: 'https://apps.emc.id/trakcare/dashboard/dailyinpatient/trakcareANLT/hospital/4?pharmacy=Y',
+  };
+  const [epInpatient, setEpInpatient] = useState(DEFAULT_EP.inpatient);
+  const [epIGD, setEpIGD] = useState(DEFAULT_EP.igd);
+  const [epMedical, setEpMedical] = useState(DEFAULT_EP.medicalDischarge);
+  const [epNurse, setEpNurse] = useState(DEFAULT_EP.nurseDischarge);
+  const [epPharmacy, setEpPharmacy] = useState(DEFAULT_EP.pharmacyDischarge);
+  const [savingEndpoints, setSavingEndpoints] = useState(false);
   
   // App Config
   const [appNameInput, setAppNameInput] = useState(rsName);
@@ -104,6 +119,30 @@ export default function SettingsPage() {
     const db = await getDB();
     const s = await db.get('settings', 'autoSyncInterval');
     setAutoSyncInterval(s?.value || 'manual');
+    // Load endpoint URLs
+    const ep = async (key: string, def: string) => (await db.get('settings', key))?.value || def;
+    setEpInpatient(await ep('endpointInpatient', DEFAULT_EP.inpatient));
+    setEpIGD(await ep('endpointIGD', DEFAULT_EP.igd));
+    setEpMedical(await ep('endpointMedicalDischarge', DEFAULT_EP.medicalDischarge));
+    setEpNurse(await ep('endpointNurseDischarge', DEFAULT_EP.nurseDischarge));
+    setEpPharmacy(await ep('endpointPharmacyDischarge', DEFAULT_EP.pharmacyDischarge));
+  };
+
+  const handleSaveEndpoints = async () => {
+    setSavingEndpoints(true);
+    try {
+      const db = await getDB();
+      await db.put('settings', { key: 'endpointInpatient',        value: epInpatient });
+      await db.put('settings', { key: 'endpointIGD',              value: epIGD });
+      await db.put('settings', { key: 'endpointMedicalDischarge',  value: epMedical });
+      await db.put('settings', { key: 'endpointNurseDischarge',    value: epNurse });
+      await db.put('settings', { key: 'endpointPharmacyDischarge', value: epPharmacy });
+      toast.success('URL endpoint berhasil disimpan.');
+    } catch (err: any) {
+      toast.error('Gagal menyimpan: ' + err.message);
+    } finally {
+      setSavingEndpoints(false);
+    }
   };
 
   const handleSaveSyncSettings = async () => {
@@ -863,14 +902,65 @@ export default function SettingsPage() {
           <Card>
             <CardHeader>
               <CardTitle>Endpoint TrakCare</CardTitle>
-              <CardDescription>Sumber data yang digunakan untuk sinkronisasi.</CardDescription>
+              <CardDescription>URL sumber data yang sedang digunakan untuk sinkronisasi dan monitoring.</CardDescription>
             </CardHeader>
-            <CardContent>
-              <div className="bg-muted rounded-lg px-4 py-3 font-mono text-xs break-all text-muted-foreground">
-                https://apps.emc.id/trakcare/dashboard/dailyinpatient/trakcareANLT/hospital/4
-              </div>
+            <CardContent className="space-y-2">
+              {[
+                { label: 'Rawat Inap (Sinkronisasi)', value: epInpatient },
+                { label: 'IGD (Monitoring SPRI)', value: epIGD },
+                { label: 'Medical Discharge', value: epMedical },
+                { label: 'Nurse Discharge', value: epNurse },
+                { label: 'Pharmacy Discharge', value: epPharmacy },
+              ].map(({ label, value }) => (
+                <div key={label}>
+                  <p className="text-xs text-muted-foreground mb-1">{label}</p>
+                  <div className="bg-muted rounded-lg px-4 py-2 font-mono text-xs break-all text-muted-foreground">{value}</div>
+                </div>
+              ))}
             </CardContent>
           </Card>
+
+          {user?.role === 'superuser' && (
+            <Card className="border-primary/30">
+              <CardHeader>
+                <CardTitle className="flex items-center gap-2">
+                  <Terminal className="w-5 h-5 text-primary" /> Konfigurasi URL Endpoint
+                  <Badge variant="secondary" className="ml-1">Superuser</Badge>
+                </CardTitle>
+                <CardDescription>
+                  Sesuaikan URL sumber data TrakCare. Kosongkan untuk menggunakan nilai default.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-4 max-w-2xl">
+                {[
+                  { label: 'URL Rawat Inap (Sinkronisasi Pasien)', val: epInpatient, set: setEpInpatient, def: DEFAULT_EP.inpatient },
+                  { label: 'URL IGD (Monitoring Pasien SPRI)', val: epIGD, set: setEpIGD, def: DEFAULT_EP.igd },
+                  { label: 'URL Medical Discharge', val: epMedical, set: setEpMedical, def: DEFAULT_EP.medicalDischarge },
+                  { label: 'URL Nurse Discharge', val: epNurse, set: setEpNurse, def: DEFAULT_EP.nurseDischarge },
+                  { label: 'URL Pharmacy Discharge', val: epPharmacy, set: setEpPharmacy, def: DEFAULT_EP.pharmacyDischarge },
+                ].map(({ label, val, set, def }) => (
+                  <div key={label} className="space-y-1.5">
+                    <label className="text-sm font-semibold">{label}</label>
+                    <div className="flex gap-2">
+                      <Input
+                        value={val}
+                        onChange={e => set(e.target.value)}
+                        placeholder={def}
+                        className="font-mono text-xs"
+                      />
+                      <Button type="button" variant="outline" size="sm" className="shrink-0" onClick={() => set(def)}>
+                        Reset
+                      </Button>
+                    </div>
+                  </div>
+                ))}
+                <Button onClick={handleSaveEndpoints} disabled={savingEndpoints} className="gap-2 mt-2">
+                  <Save className="w-4 h-4" />
+                  {savingEndpoints ? 'Menyimpan...' : 'Simpan URL Endpoint'}
+                </Button>
+              </CardContent>
+            </Card>
+          )}
         </div>
       )}
 
