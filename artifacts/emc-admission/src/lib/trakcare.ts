@@ -1,8 +1,5 @@
 import { getDB, Patient, Episode } from './db';
-
-// Proxy endpoint — API server fetches TrakCare HTML and returns parsed JSON.
-// Direct fetch from browser is blocked by CORS; the proxy runs server-side.
-export const TRAKCARE_PROXY = '/api/trakcare/patients';
+import { fetchFromInpatientUrl, getEndpoints } from './trakcareClient';
 
 // ── Sync result ───────────────────────────────────────────────────────────────
 
@@ -26,16 +23,11 @@ export async function syncTrakCare(): Promise<SyncResult> {
     duration: 0,
   };
 
-  // 1. Fetch parsed data from proxy (avoids CORS)
+  // 1. Fetch parsed data — uses proxy (online) or direct fetch (offline file://)
   let rawPatients: any[] = [];
   try {
-    const res = await fetch(TRAKCARE_PROXY);
-    if (!res.ok) {
-      const body = await res.json().catch(() => ({}));
-      throw new Error(body?.error ?? `HTTP ${res.status}`);
-    }
-    const json = await res.json();
-    rawPatients = json.patients ?? [];
+    const eps = await getEndpoints();
+    rawPatients = await fetchFromInpatientUrl(eps.inpatient);
   } catch (err: any) {
     throw new Error(
       `Sinkronisasi gagal. Menggunakan data terakhir yang tersimpan. (${err.message})`

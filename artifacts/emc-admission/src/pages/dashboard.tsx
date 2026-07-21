@@ -1,6 +1,7 @@
 import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { getDB } from '../lib/db';
+import { fetchFromInpatientUrl, fetchIGDData, getEndpoints } from '../lib/trakcareClient';
 import { Users, Clock, CheckCircle2, AlertTriangle, AlertCircle, Share2, Eye, EyeOff, X, Activity, RefreshCw } from 'lucide-react';
 import {
   BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer,
@@ -37,13 +38,6 @@ const DISCHARGE_STATUS_META = {
   medical:  { emoji: '🟡', label: 'Rencana Pulang',       priority: 3, badgeClass: 'bg-yellow-100 text-yellow-700 border-yellow-300' },
 };
 
-const DEFAULT_EP = {
-  inpatient:        'https://apps.emc.id/trakcare/dashboard/dailyinpatient/trakcareANLT/hospital/4',
-  igd:              'https://apps.emc.id/trakcare/dashboard/dailyemergencywaitingtime/trakcareANLT/hospital/4',
-  medicalDischarge: 'https://apps.emc.id/trakcare/dashboard/dailyinpatient/trakcareANLT/hospital/4?medical=Y',
-  nurseDischarge:   'https://apps.emc.id/trakcare/dashboard/dailyinpatient/trakcareANLT/hospital/4?nurse=Y',
-  pharmacyDischarge:'https://apps.emc.id/trakcare/dashboard/dailyinpatient/trakcareANLT/hospital/4?pharmacy=Y',
-};
 
 const IGD_TIMER_STYLE: Record<string, string> = {
   merah:  'bg-red-600 text-white',
@@ -151,25 +145,19 @@ export default function Dashboard() {
     setDischargeLoading(true);
     setDischargeError(null);
     try {
-      const db = await getDB();
-      const getSetting = async (key: string, def: string) => (await db.get('settings', key))?.value || def;
-      const urls = {
-        medical:  await getSetting('endpointMedicalDischarge',  DEFAULT_EP.medicalDischarge),
-        nurse:    await getSetting('endpointNurseDischarge',    DEFAULT_EP.nurseDischarge),
-        pharmacy: await getSetting('endpointPharmacyDischarge', DEFAULT_EP.pharmacyDischarge),
-      };
+      const eps = await getEndpoints();
 
       const fetchGroup = async (url: string): Promise<{ noRM: string; namaPasien: string; ruang: string }[]> => {
-        const r = await fetch(`/api/trakcare/discharge?url=${encodeURIComponent(url)}`);
-        if (!r.ok) return [];
-        const d = await r.json();
-        return (d.patients ?? []).map((p: any) => ({ noRM: p.noRM, namaPasien: p.namaPasien, ruang: p.ward || p.roomName || '' }));
+        try {
+          const patients = await fetchFromInpatientUrl(url);
+          return patients.map(p => ({ noRM: p.noRM, namaPasien: p.namaPasien, ruang: p.ward || p.roomName || '' }));
+        } catch { return []; }
       };
 
       const [medical, nurse, pharmacy] = await Promise.all([
-        fetchGroup(urls.medical),
-        fetchGroup(urls.nurse),
-        fetchGroup(urls.pharmacy),
+        fetchGroup(eps.medicalDischarge),
+        fetchGroup(eps.nurseDischarge),
+        fetchGroup(eps.pharmacyDischarge),
       ]);
 
       // Merge by noRM with highest-priority status
@@ -203,12 +191,8 @@ export default function Dashboard() {
     setIgdLoading(true);
     setIgdError(null);
     try {
-      const db = await getDB();
-      const igdUrl = (await db.get('settings', 'endpointIGD'))?.value || DEFAULT_EP.igd;
-      const res = await fetch(`/api/trakcare/igd-patients?url=${encodeURIComponent(igdUrl)}`);
-      if (!res.ok) { const b = await res.json().catch(() => ({})); throw new Error(b?.error ?? `HTTP ${res.status}`); }
-      const data = await res.json();
-      const patients: IGDPatient[] = data.patients ?? [];
+      const eps = await getEndpoints();
+      const patients: IGDPatient[] = await fetchIGDData(eps.igd);
 
       // Detect newly-added patients and play notification
       if (!igdFirstLoad.current) {
